@@ -1,0 +1,437 @@
+{
+    "name": "E-Commerce – Source & Submit Images",
+    "flow": [
+        {
+            "id": 1,
+            "module": "http:ActionSendDataBasicAuth",
+            "version": 3,
+            "parameters": {
+                "handleErrors": true,
+                "useNewZLibDeCompress": true
+            },
+            "mapper": {
+                "url": "https://api.ebay.com/identity/v1/oauth2/token",
+                "gzip": true,
+                "method": "post",
+                "headers": [
+                    {
+                        "name": "Content-Type",
+                        "value": "application/x-www-form-urlencoded"
+                    }
+                ],
+                "useMtls": false,
+                "bodyType": "x_www_form_urlencoded",
+                "formFields": [
+                    {
+                        "key": "grant_type",
+                        "value": "client_credentials"
+                    },
+                    {
+                        "key": "scope",
+                        "value": "https://api.ebay.com/oauth/api_scope"
+                    }
+                ],
+                "serializeUrl": true,
+                "shareCookies": false,
+                "parseResponse": true,
+                "followRedirect": true,
+                "useQuerystring": false,
+                "followAllRedirects": true,
+                "rejectUnauthorized": true
+            },
+            "metadata": {
+                "designer": {
+                    "x": 0,
+                    "y": 0,
+                    "name": "eBay – Get access token"
+                }
+            }
+        },
+        {
+            "id": 2,
+            "module": "http:ActionSendData",
+            "version": 3,
+            "parameters": {
+                "handleErrors": true,
+                "useNewZLibDeCompress": true
+            },
+            "mapper": {
+                "qs": [
+                    {
+                        "name": "category_ids",
+                        "value": "11854"
+                    },
+                    {
+                        "name": "limit",
+                        "value": "50"
+                    },
+                    {
+                        "name": "offset",
+                        "value": "{{(parseNumber(formatDate(now; \"X\")) % 10) * 50}}"
+                    }
+                ],
+                "url": "https://api.ebay.com/buy/browse/v1/item_summary/search",
+                "gzip": true,
+                "method": "get",
+                "headers": [
+                    {
+                        "name": "Authorization",
+                        "value": "Bearer {{1.data.access_token}}"
+                    },
+                    {
+                        "name": "X-EBAY-C-MARKETPLACE-ID",
+                        "value": "EBAY_US"
+                    }
+                ],
+                "useMtls": false,
+                "serializeUrl": true,
+                "shareCookies": false,
+                "parseResponse": true,
+                "followRedirect": true,
+                "useQuerystring": false,
+                "followAllRedirects": true,
+                "rejectUnauthorized": true
+            },
+            "metadata": {
+                "designer": {
+                    "x": 409,
+                    "y": -452,
+                    "name": "eBay – Search 50 products"
+                }
+            }
+        },
+        {
+            "id": 3,
+            "module": "util:SetVariables",
+            "version": 1,
+            "mapper": {
+                "scope": "roundtrip",
+                "variables": [
+                    {
+                        "name": "pickedItem",
+                        "value": "{{get(2.data.itemSummaries; (parseNumber(formatDate(now; \"X\")) % length(2.data.itemSummaries)) + 1)}}"
+                    }
+                ]
+            },
+            "metadata": {
+                "designer": {
+                    "x": 600,
+                    "y": 0,
+                    "name": "Pick one random product"
+                }
+            }
+        },
+        {
+            "id": 4,
+            "module": "util:SetVariables",
+            "version": 1,
+            "mapper": {
+                "scope": "roundtrip",
+                "variables": [
+                    {
+                        "name": "productTitle",
+                        "value": "{{3.pickedItem.title}}"
+                    },
+                    {
+                        "name": "imageUrlUpscaled",
+                        "value": "{{replace(replace(ifempty(3.pickedItem.image.imageUrl; get(3.pickedItem.additionalImages; 1).imageUrl); \"s-l500\"; \"s-l1600\"); \"s-l225\"; \"s-l1600\")}}"
+                    },
+                    {
+                        "name": "ebayItemId",
+                        "value": "{{3.pickedItem.itemId}}"
+                    }
+                ]
+            },
+            "metadata": {
+                "designer": {
+                    "x": 1035,
+                    "y": 496,
+                    "name": "Save product title & photo link"
+                }
+            }
+        },
+        {
+            "id": 5,
+            "module": "http:ActionGetFile",
+            "version": 3,
+            "parameters": {
+                "handleErrors": true
+            },
+            "mapper": {
+                "url": "{{replace(4.imageUrlUpscaled; \"s-l1600\"; \"s-l500\")}}",
+                "method": "get",
+                "serializeUrl": true,
+                "shareCookies": false
+            },
+            "metadata": {
+                "designer": {
+                    "x": 1200,
+                    "y": 0,
+                    "name": "Download product photo (500px)"
+                }
+            }
+        },
+        {
+            "id": 6,
+            "module": "groq:chatCompletion",
+            "version": 1,
+            "parameters": {},
+            "mapper": {
+                "model": "openai/gpt-oss-120b",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "You are a direct-response social media copywriter for an online store.\n\nWrite the ad caption for a Facebook post promoting this product: {{4.productTitle}}\n\nFirst work out silently: what everyday problem does this product solve, and what does the customer actually get out of it?\n\nRules:\n- Line 1 is a scroll-stopping hook that names the PROBLEM or asks a sharp question the customer is already thinking. Never open with the product name.\n- Line 2 introduces the product as the fix and states ONE clear, concrete benefit in plain language. Sell the outcome, not the features.\n- Line 3 is a short line that adds urgency or removes hesitation, followed by a direct call to action to shop now.\n- Write in simple, warm, conversational English that a customer reads easily. \n- Use 2-4 relevant emojis total, placed naturally, never in a row.\n- Do NOT mention price, discounts, percentages, or any numbers.\n- Do NOT use hashtags.\n- Do NOT make medical, guaranteed, or exaggerated claims. Keep promises believable.\n- Do NOT restate the raw product title verbatim - it is a messy marketplace listing. Refer to the product naturally.\n- Under 400 characters total.\n\nReturn ONLY the caption text, with the three lines separated by line breaks. No preamble, no quotes, no explanation."
+                    }
+                ],
+                "response_format": "text"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 1486,
+                    "y": -505,
+                    "name": "Groq – Write Facebook caption"
+                }
+            }
+        },
+        {
+            "id": 7,
+            "module": "groq:analyzeImagesVision",
+            "version": 1,
+            "parameters": {},
+            "mapper": {
+                "model": "qwen/qwen3.8-27b",
+                "prompt": "You are an art director and image-prompt engineer for an online store. You are given ONE real product photo (a messy eBay marketplace listing image, which may include marketing banners/badges layered on top) and the product title: {{4.productTitle}}.\n\nIgnore any marketing banners, badges, or promotional text overlays in the reference image (e.g. shipping badges, seller badges, support badges) - focus only on the actual physical product itself.\n\nDesign a set of EXACTLY 2 image prompts for an image-to-image model. Each prompt takes the SAME reference product photo and re-stages the PRODUCT ITSELF in a different, scroll-stopping scene for a Facebook ad.\n\nRules for every prompt:\n- The product must stay 100% identical to the reference photo - same shape, colour, label, packaging. Never redesign, recolour, or relabel it. Always refer to it as 'the product from the reference image'.\n- The 2 images must show DIFFERENT angles/directions AND DIFFERENT scenarios. Pick the 2 strongest from: (a) a clean cinematic hero shot on a simple surface with soft directional light; (b) a lifestyle shot in an ordinary, lived-in home setting; (c) an ordinary, relatable person (NOT a model) using the product naturally, showing a modest, believable improvement - never a dramatic before/after, never a medical, guaranteed, or exaggerated claim; (d) a close-up detail shot from a different angle.\n- Photoreal and authentic - like a real customer photo or a tasteful brand shot, never a glossy fake render. Natural imperfect lighting; real skin texture on any person; ordinary clothing.\n- No text, no logo overlays, no watermarks, no price in the image.\n- Portrait 4:5 or square framing suitable for Facebook.\n\nDo NOT explain your reasoning. Output ONLY the 2 image concepts, each with a short scene label and a full 40-90 word image prompt anchored to 'the product from the reference image'. Keep the whole answer short.",
+                "image_url": "{{4.imageUrlUpscaled}}",
+                "max_tokens": 500
+            },
+            "metadata": {
+                "designer": {
+                    "x": 1800,
+                    "y": 0,
+                    "name": "Groq – Read photo & plan 2 images"
+                }
+            }
+        },
+        {
+            "id": 72,
+            "module": "groq:chatCompletion",
+            "version": 1,
+            "parameters": {},
+            "mapper": {
+                "model": "openai/gpt-oss-120b",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Below is an AI art director's notes describing 2 image concepts for a product photo shoot. Extract ONLY the final image concepts (ignore any reasoning/thinking) and return them as strict JSON in this exact shape:\n{\"images\": [{\"scene\": \"<short scene label>\", \"prompt\": \"<the full image generation prompt text>\"}]}\n\nInclude both distinct image concepts (2 total). Return ONLY the JSON object, nothing else.\n\nNOTES:\n{{7.result}}"
+                    }
+                ],
+                "response_format": "json_object"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 2112,
+                    "y": 494,
+                    "name": "Groq – Turn image ideas into JSON"
+                }
+            }
+        },
+        {
+            "id": 8,
+            "module": "json:ParseJSON",
+            "version": 1,
+            "parameters": {},
+            "mapper": {
+                "json": "{{72.result}}"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 2400,
+                    "y": 0,
+                    "name": "Read the 2 image ideas"
+                }
+            }
+        },
+        {
+            "id": 85,
+            "module": "builtin:BasicFeeder",
+            "version": 1,
+            "mapper": {
+                "array": "{{8.images}}"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 2642,
+                    "y": -498,
+                    "name": "Loop over each image idea"
+                }
+            }
+        },
+        {
+            "id": 9,
+            "module": "http:ActionSendDataAPIKeyAuth",
+            "version": 3,
+            "parameters": {
+                "handleErrors": false,
+                "useNewZLibDeCompress": true
+            },
+            "mapper": {
+                "url": "https://api.cloudflare.com/client/v4/accounts/YOUR_CLOUDFLARE_ACCOUNT_ID/ai/run/@cf/black-forest-labs/flux-2-klein-4b",
+                "gzip": true,
+                "method": "post",
+                "headers": [],
+                "useMtls": false,
+                "bodyType": "multipart_form_data",
+                "serializeUrl": false,
+                "shareCookies": false,
+                "parseResponse": true,
+                "followRedirect": true,
+                "formDataFields": [
+                    {
+                        "key": "prompt",
+                        "value": "{{85.prompt}}",
+                        "fieldType": "text"
+                    },
+                    {
+                        "key": "width",
+                        "value": "1024",
+                        "fieldType": "text"
+                    },
+                    {
+                        "key": "height",
+                        "value": "1280",
+                        "fieldType": "text"
+                    },
+                    {
+                        "key": "seed",
+                        "value": "{{parseNumber(formatDate(now; \"x\")) % 1000000000}}",
+                        "fieldType": "text"
+                    },
+                    {
+                        "key": "input_image_0",
+                        "data": "{{5.data}}",
+                        "fileName": "product.jpg",
+                        "fieldType": "file"
+                    }
+                ],
+                "useQuerystring": false,
+                "followAllRedirects": true,
+                "rejectUnauthorized": true
+            },
+            "metadata": {
+                "designer": {
+                    "x": 3000,
+                    "y": 0,
+                    "name": "Cloudflare – Create image (FLUX.2 Klein)"
+                }
+            }
+        },
+        {
+            "id": 13,
+            "module": "datastore:AddRecord",
+            "version": 1,
+            "parameters": {},
+            "mapper": {
+                "key": "DEBUG-CF-{{85.__IMTINDEX__}}",
+                "data": {
+                    "status": "debug-cf",
+                    "poll_count": 0,
+                    "request_id": "{{9.statusCode}}",
+                    "description": "{{9.statusCode}} | {{join(map(9.data.errors; \"message\"); \" || \")}} | codes: {{join(map(9.data.errors; \"code\"); \",\")}} | file: {{5.fileSize}} bytes | url: {{replace(4.imageUrlUpscaled; \"s-l1600\"; \"s-l500\")}}",
+                    "submitted_at": "{{now}}"
+                },
+                "overwrite": true
+            },
+            "metadata": {
+                "designer": {
+                    "x": 3200,
+                    "y": -400,
+                    "name": "Log Cloudflare result (for checking errors)"
+                }
+            }
+        },
+        {
+            "id": 10,
+            "module": "builtin:BasicAggregator",
+            "version": 1,
+            "parameters": {
+                "feeder": 85
+            },
+            "filter": {
+                "name": "Image made OK",
+                "conditions": [
+                    [
+                        {
+                            "a": "{{9.statusCode}}",
+                            "b": "200",
+                            "o": "number:equal"
+                        }
+                    ]
+                ]
+            },
+            "mapper": {
+                "data": "{{toBinary(9.data.result.image; \"base64\")}}",
+                "type": "data",
+                "fileName": "product-{{85.__IMTINDEX__}}.jpg"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 3333,
+                    "y": 496,
+                    "name": "Collect the 2 images"
+                }
+            }
+        },
+        {
+            "id": 12,
+            "module": "facebook-pages:CreatePostWithPhotos",
+            "version": 6,
+            "parameters": {},
+            "filter": {
+                "name": "Both images ready",
+                "conditions": [
+                    [
+                        {
+                            "a": "{{length(10.array)}}",
+                            "b": "2",
+                            "o": "number:greaterorequal"
+                        }
+                    ]
+                ]
+            },
+            "mapper": {
+                "photos": "{{10.array}}",
+                "message": "{{6.result}}\n\n🛍️ Shop now",
+                "page_id": "YOUR_FACEBOOK_PAGE_ID"
+            },
+            "metadata": {
+                "designer": {
+                    "x": 3600,
+                    "y": 0,
+                    "name": "Facebook – Post album to Store Page"
+                }
+            }
+        }
+    ],
+    "metadata": {
+        "instant": false,
+        "version": 1,
+        "scenario": {
+            "roundtrips": 1,
+            "maxErrors": 3,
+            "autoCommit": true,
+            "autoCommitTriggerLast": true,
+            "sequential": false,
+            "slots": null,
+            "confidential": false,
+            "dataloss": false,
+            "dlq": false,
+            "freshVariables": false
+        },
+        "designer": {
+            "orphans": []
+        },
+        "zone": "eu1.make.com",
+        "notes": []
+    }
+}
